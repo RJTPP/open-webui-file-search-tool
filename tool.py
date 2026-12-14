@@ -68,8 +68,13 @@ SECRET_FILE_PATTERNS = (
     "*.ppk", "*.gpg", "*.kdbx", "*.secret", "*.secrets", "*.token",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     "credentials", "credentials.json", "auth.json", ".netrc", ".pgpass", ".git-credentials",
-    ".htpasswd", ".npmrc", ".pypirc",
+    ".htpasswd", ".npmrc", ".pypirc", ".webui_secret_key",
 )
+# Linux system folders: never reachable, whatever ROOTS says. Their files look like
+# regular files but expose the server itself (e.g. /proc/self/environ holds the
+# Open WebUI process's environment variables, often including API keys).
+SYSTEM_DIRS = ("/proc", "/sys", "/dev")
+
 SECRET_DIR_NAMES = (".ssh", ".gnupg", ".aws", ".azure", ".gcloud", ".gcp", ".kube", ".docker", "secrets", ".secrets")
 
 # Skipped while walking folders (noise, not secrets). They can still be opened directly.
@@ -217,6 +222,13 @@ def parse_roots(spec: str) -> tuple[list[Root], list[str]]:
         except (OSError, RuntimeError):
             problems.append(f"'{name or os.path.basename(raw.rstrip('/')) or 'unnamed'}' is missing or not a folder")
             continue
+        label = name or real.name or raw
+        if real == Path(real.anchor):
+            problems.append(f"'{label}' is the whole disk ({real.anchor}), which is not allowed; list specific folders instead")
+            continue
+        if is_system_path(real):
+            problems.append(f"'{label}' is a system folder (/proc, /sys or /dev), which is not allowed")
+            continue
         name = re.sub(r"[^\w.\- ]+", "_", name or real.name or "root").strip() or "root"
         base, k = name, 2
         while name.casefold() in used:
@@ -239,6 +251,13 @@ class Target:
 
 def _inside(real: Path, root: Path) -> bool:
     return real == root or real.is_relative_to(root)
+
+
+def is_system_path(real: Path) -> bool:
+    """True for paths in the system folders (/proc, /sys, /dev) on Linux and macOS."""
+    if os.name == "nt":
+        return False
+    return any(_inside(real, Path(d)) for d in SYSTEM_DIRS)
 
 
 def resolve_path(roots: list[Root], path: str, extra_secret=()) -> Optional[Target]:
@@ -299,6 +318,8 @@ def resolve_path(roots: list[Root], path: str, extra_secret=()) -> Optional[Targ
         raise ToolError(f"Error: '{text}' cannot be opened (broken link, link loop or no permission).")
     if not _inside(real, root.real):
         raise ToolError(f"Error: '{text}' points outside the allowed folder '{root.name}'.")
+    if is_system_path(real):
+        raise ToolError("Error: system folders (/proc, /sys, /dev) are not readable with this tool.")
     target = Target(root, real)
     if is_secret(target.rel_parts, extra_secret):
         raise ToolError("Error: that path is hidden by the tool's safety rules (it looks like a secret or key).")
@@ -447,6 +468,9 @@ def walk(start: Target, max_depth: int, budget: Budget, stats: WalkStats,
                 stats.ignored += 1
                 continue
             real = Path(item.path)
+            if is_dir and not is_link and is_system_path(real):
+                stats.secret += 1
+                continue
             if is_link:
                 # Links: report folders as links without following; files only if they stay inside.
                 try:
@@ -456,6 +480,9 @@ def walk(start: Target, max_depth: int, budget: Budget, stats: WalkStats,
                     continue
                 if not _inside(target, root.real):
                     stats.outside += 1
+                    continue
+                if is_system_path(target):
+                    stats.secret += 1
                     continue
                 if is_secret(target.relative_to(root.real).parts, extra_secret):
                     stats.secret += 1  # a link must not reveal a secret it points to

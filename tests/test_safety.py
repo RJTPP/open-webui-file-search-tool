@@ -191,3 +191,43 @@ class SwapDuringOpen(TreeCase):
                 tool_module.open_regular_file(real)
         finally:
             tool_module.os.stat = original_stat
+
+
+class SystemFolders(TreeCase):
+    def test_whole_disk_and_system_folders_cannot_be_roots(self):
+        roots, problems = tool_module.parse_roots(f"root=/\ndevices=/dev\ndocs={self.docs}")
+        self.assertEqual([r.name for r in roots], ["docs"])
+        self.assertTrue(any("'root' is the whole disk" in p for p in problems), problems)
+        self.assertTrue(any("'devices' is a system folder" in p for p in problems), problems)
+        out = self.call("files_list", valves={"ROOTS": "root=/"})
+        self.assertIn("no folders are shared", out)
+        self.assertIn("whole disk", out)
+
+    def test_system_folders_are_blocked_inside_a_root(self):
+        # macOS has no /proc, so a folder inside the test tree stands in for one.
+        os.symlink(self.docs / "guide" / "intro.md", self.docs / "sys_link")
+        original = tool_module.SYSTEM_DIRS
+        tool_module.SYSTEM_DIRS = (str(self.docs / "guide"),)
+        try:
+            for p in ["docs/guide/intro.md", "docs/guide", "docs/sys_link"]:
+                out = self.call("files_read", path=p)
+                self.assertIn("system folders", out, p)
+            self.assertNotIn("intro.md", self.call("files_list", path="docs", depth=3))
+            self.assertNotIn("sys_link", self.call("files_list", path="docs", depth=3))
+            self.assertIn("No matches", self.call("files_search", query="hello again", path="docs"))
+            self.assertIn("No files", self.call("files_find", pattern="intro*"))
+        finally:
+            tool_module.SYSTEM_DIRS = original
+
+    def test_real_dev_is_blocked(self):
+        if os.name == "nt":
+            self.skipTest("POSIX only")
+        self.assertTrue(tool_module.is_system_path(tool_module.Path("/dev/null")))
+        self.assertTrue(tool_module.is_system_path(tool_module.Path("/proc/self/environ")))
+        self.assertFalse(tool_module.is_system_path(tool_module.Path("/devices/x")))
+
+    def test_open_webui_secret_key_file(self):
+        write(self.docs / ".webui_secret_key", "FAKE-KEY\n")
+        out = self.call("files_read", path="docs/.webui_secret_key")
+        self.assertIn("hidden by the tool's safety rules", out)
+        self.assertNotIn("FAKE-KEY", self.call("files_search", query="FAKE", valves={"SHOW_HIDDEN": True}))

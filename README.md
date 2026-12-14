@@ -26,6 +26,7 @@ All output is plain text the model can read easily. Every limit that cuts a resu
    projects=/home/me/projects
    ```
    A folder without a name uses its own folder name. Nothing is reachable until ROOTS is set.
+   The whole disk (`/`) and system folders are refused, so list the specific folders the model needs.
 3. Enable the tool for a model (**Workspace → Models**) or in a chat (the **+** menu).
 
 Open WebUI installs the [`regex`](https://pypi.org/project/regex/) package for it, from the `requirements` line. It is used only for regular-expression search, so that a slow pattern can be stopped.
@@ -34,7 +35,7 @@ Open WebUI installs the [`regex`](https://pypi.org/project/regex/) package for i
 
 | Valve | Default | Meaning |
 | --- | --- | --- |
-| `ROOTS` | *(empty)* | Folders the model may read. Use `name=/path`, one per line or separated by commas. |
+| `ROOTS` | *(empty)* | Folders the model may read. Use `name=/path`, one per line or separated by commas. `/` and system folders are refused. |
 | `ADMIN_ONLY` | on | Only admins can use the tool. Turn it off to let every user with access to the tool use it. |
 | `SHOW_HIDDEN` | off | Include names starting with `.` when listing, finding and searching. Secrets stay hidden either way. |
 | `EXTRA_HIDDEN` | *(empty)* | More names to hide completely, like secrets (globs allowed). |
@@ -47,9 +48,10 @@ Open WebUI installs the [`regex`](https://pypi.org/project/regex/) package for i
 The tool reads files on the server that runs Open WebUI, so it is built to stay inside the folders you allow:
 
 - **Allowed folders only.** Every path is resolved to its real location on disk, and it must stay inside its allowed folder. The check compares whole folder names, so `/srv/docs_private` is not inside `/srv/docs`. `..` is refused, and any error while checking a path denies access.
+- **System folders are always blocked.** `/proc`, `/sys` and `/dev` look like ordinary files but expose the server itself. For example, `/proc/self/environ` holds Open WebUI's environment variables, which often include API keys. The whole disk (`/`) can't be an allowed folder either.
 - **Links.** Linked folders are never followed while listing or searching. A link to a file counts only if the file it points to is inside the same allowed folder.
 - **Only regular files are opened.** Devices and pipes are refused, and the file is checked again after opening, in case it was swapped in between.
-- **Secrets are always hidden** from every command, matched without regard to letter case. That covers `.env` files, private keys and certificates (`*.key`, `*.pem`, `id_rsa`, …), `credentials`, `.netrc`, `.npmrc`, password databases, and folders such as `.ssh`, `.gnupg`, `.aws` and `.kube`. Add more with `EXTRA_HIDDEN`.
+- **Secrets are always hidden** from every command, matched without regard to letter case. That covers `.env` files, private keys and certificates (`*.key`, `*.pem`, `id_rsa`, …), `credentials`, `.netrc`, `.npmrc`, password databases, Open WebUI's `.webui_secret_key`, and folders such as `.ssh`, `.gnupg`, `.aws` and `.kube`. Add more with `EXTRA_HIDDEN`.
 - **Noise is skipped** while listing and searching: `.git`, `node_modules`, virtual environments, caches and build folders.
 - **Limits.** Large files are skipped by search (over 5 MB) or refused by read (over 20 MB). Binary files are skipped. Searches stop after a time limit or 100,000 entries. Regular expressions run with a timeout, and plain-text search is the default.
 - **The server stays responsive.** File work runs in a background thread, so a big search doesn't freeze other users' chats.
